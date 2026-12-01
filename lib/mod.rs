@@ -1,6 +1,7 @@
 pub mod control;
 mod control_transport;
 mod dhcp_server;
+mod dns_search;
 mod dns_server;
 mod host;
 mod network;

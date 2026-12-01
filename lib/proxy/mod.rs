@@ -101,12 +101,23 @@ impl Proxy {
         let flows = rules.has_stateful().then(FlowTable::new);
 
         // Serve the VM's reserved address over DHCP
+        let local_domain = dns_server.as_ref().map(|server| server.domain());
+        let search_domains = local_domain
+            .iter()
+            .chain(
+                network
+                    .search_domains
+                    .iter()
+                    .filter(|domain| Some(*domain) != local_domain.as_ref()),
+            )
+            .cloned()
+            .collect();
         let dhcp_server = DhcpServer::new(
             vm_mac_address,
             host.vm_ip,
             network.subnet.netmask(),
             host.gateway_ip,
-            dns_server.iter().map(|server| server.domain()).collect(),
+            search_domains,
         );
 
         Ok(Proxy {
