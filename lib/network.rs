@@ -1,6 +1,8 @@
+use crate::dns_search::host_search_domains;
 use crate::proxy::ExposedPort;
 use anyhow::{Context, Result};
 use clap::ValueEnum;
+use dhcproto::Name;
 use ipnet::Ipv4Net;
 use log::info;
 use mac_address::MacAddress;
@@ -32,6 +34,7 @@ pub(crate) struct Network {
     pub(crate) subnet: Ipv4Net,
     pub(crate) gateway_ip: Ipv4Addr,
     pub(crate) vm_ips: Vec<Ipv4Addr>,
+    pub(crate) search_domains: Vec<Name>,
 }
 
 impl Network {
@@ -41,6 +44,11 @@ impl Network {
         reservations: &[(MacAddress, Ipv4Addr)],
         port_forwardings: &[(Ipv4Addr, ExposedPort)],
     ) -> Result<Self> {
+        let search_domains = match net_type {
+            NetType::Nat => host_search_domains(),
+            NetType::Host => Vec::new(),
+        };
+
         // Create vmnet's network configuration
         let mut configuration = NetworkConfiguration::new(match net_type {
             NetType::Nat => Mode::Shared,
@@ -104,6 +112,7 @@ impl Network {
             subnet,
             gateway_ip,
             vm_ips: reservations.iter().map(|(_, vm_ip)| *vm_ip).collect(),
+            search_domains,
         })
     }
 }

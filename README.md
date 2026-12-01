@@ -68,6 +68,10 @@ For proper functioning, Softnet binary requires two things:
 
 Softnet is started and managed automatically by Tart if `--net-softnet` flag is provided when calling `tart run`.
 
+For NAT networks, Softnet advertises the host's default DNS search domains to guests via DHCP.
+It reads the domains when initializing the network and places `internal` first if the network
+has named VMs. Host-only networks do not inherit the host's DNS search domains.
+
 Pass a connected Unix stream socket as `--control-fd` to enable a newline-delimited [JSON-RPC 2.0](https://www.jsonrpc.org/specification) control channel. The control socket is duplex and must be separate from the sockets carrying VM packets.
 
 Every request must include a non-null string or non-negative integer `id`; notifications are rejected so requests always have an acknowledgment. A request frame may not exceed 1 MiB.

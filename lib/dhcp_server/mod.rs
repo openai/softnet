@@ -265,10 +265,10 @@ fn encode_packet(
 #[cfg(test)]
 mod tests {
     use super::{DHCP_SERVER_MAC, DhcpServer, encode_packet};
-    use dhcproto::Decodable;
     use dhcproto::v4::{
         CLIENT_PORT, DhcpOption, Message, MessageType, Opcode, OptionCode, SERVER_PORT,
     };
+    use dhcproto::{Decodable, Name};
     use smoltcp::phy::ChecksumCapabilities;
     use smoltcp::wire::{
         EthernetAddress, EthernetFrame, Ipv4Address, Ipv4Packet, Ipv4Repr, UdpPacket, UdpRepr,
@@ -283,7 +283,13 @@ mod tests {
     #[test]
     fn assigns_reserved_address() {
         // Create a server and a client request
-        let dhcp = DhcpServer::new(VM, ADDRESS, MASK, GATEWAY, Vec::new());
+        let domains = vec![
+            Name::from_ascii("internal.").unwrap(),
+            Name::from_ascii("lab.example.").unwrap(),
+            Name::from_ascii("example.net.").unwrap(),
+        ];
+        let dhcp = DhcpServer::new(VM, ADDRESS, MASK, GATEWAY, domains.clone());
+        let search = DhcpOption::DomainSearch(domains);
         let mut message = request(MessageType::Discover);
 
         // Discover the reserved address
@@ -291,6 +297,7 @@ mod tests {
         assert_eq!(offer.opts().msg_type(), Some(MessageType::Offer));
         assert_eq!(offer.yiaddr(), ADDRESS);
         assert_eq!(destination, ADDRESS);
+        assert_eq!(offer.opts().get(OptionCode::DomainSearch), Some(&search));
 
         // Request the offered address
         message
@@ -318,6 +325,7 @@ mod tests {
             DhcpOption::DomainNameServer(vec![GATEWAY]),
             DhcpOption::AddressLeaseTime(u32::MAX),
             DhcpOption::ClientIdentifier(CLIENT_ID.to_vec()),
+            search,
         ] {
             assert_eq!(ack.opts().get(OptionCode::from(&option)), Some(&option));
         }
