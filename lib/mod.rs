@@ -1,6 +1,7 @@
 pub mod control;
 mod control_transport;
 mod dhcp_server;
+mod dns_search;
 mod dns_server;
 pub use dns_server::parse_vm_name;
 mod host;
