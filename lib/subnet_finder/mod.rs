@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use ipnet::{Ipv4AddrRange, Ipv4Net};
 use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig};
-use rand::seq::{IndexedRandom, IteratorRandom};
+use rand::seq::IteratorRandom;
 use std::net::Ipv4Addr;
 
 const MAX_ATTEMPTS: usize = 128;
