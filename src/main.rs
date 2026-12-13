@@ -142,6 +142,14 @@ struct Args {
     )]
     expose: Vec<ExposedPort>,
 
+    #[clap(
+        long,
+        value_parser = clap::value_parser!(u32).range(1500..=65535),
+        help = "MTU of the vmnet network shared by the VMs (vmnet uses 1500 by default), \
+        set the same MTU on the VM's network device to use larger packets"
+    )]
+    mtu: Option<u32>,
+
     #[clap(long, hide = true)]
     sudo_escalation_probing: bool,
 
@@ -260,7 +268,8 @@ async fn try_main() -> anyhow::Result<()> {
         args.user.unwrap_or(current_user_name),
         args.group.unwrap_or(current_group_name),
         control,
-    );
+    )
+    .with_mtu(args.mtu);
 
     // Run the manager until it finishes or the process receives SIGINT
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -443,5 +452,25 @@ mod tests {
         .unwrap();
 
         assert_eq!(args.vm_name.unwrap().to_ascii(), "vm1");
+    }
+
+    #[test]
+    fn test_cli_accepts_mtu_within_range() {
+        let args = Args::try_parse_from(["softnet", "--control-fd=3"]).unwrap();
+        assert_eq!(args.mtu, None);
+
+        for mtu in ["1500", "9000", "65535"] {
+            let args = Args::try_parse_from(["softnet", "--control-fd=3", &format!("--mtu={mtu}")])
+                .unwrap();
+            assert_eq!(args.mtu, Some(mtu.parse().unwrap()));
+        }
+
+        for mtu in ["1499", "65536", "0", "-1"] {
+            assert!(
+                Args::try_parse_from(["softnet", "--control-fd=3", &format!("--mtu={mtu}")])
+                    .is_err(),
+                "{mtu} should be rejected"
+            );
+        }
     }
 }

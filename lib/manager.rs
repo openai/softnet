@@ -31,6 +31,7 @@ pub struct Manager {
     group: String,
     initialized: bool,
     default_vm_id: Option<Uuid>,
+    mtu: Option<u32>,
 }
 
 /// One VM's configuration and raw or owned packet socket.
@@ -130,7 +131,14 @@ impl Manager {
             group,
             initialized: false,
             default_vm_id: None,
+            mtu: None,
         }
+    }
+
+    /// Set the MTU of the vmnet network shared by the VMs, vmnet's default is 1500
+    pub fn with_mtu(mut self, mtu: Option<u32>) -> Self {
+        self.mtu = mtu;
+        self
     }
 
     pub async fn run(&mut self) -> Result<()> {
@@ -340,6 +348,7 @@ impl Manager {
         }
 
         // Retain the native worker so shutdown can join it after cancellation
+        let mtu = self.mtu;
         self.initialization = Some(tokio::task::spawn_blocking(move || {
             let reservations: Vec<_> = configured
                 .iter()
@@ -351,7 +360,7 @@ impl Manager {
                     config.exposed_ports.iter().map(|port| (*vm_ip, *port))
                 })
                 .collect();
-            let network = Network::new(vm_net_type, subnet, &reservations, &port_forwardings)?;
+            let network = Network::new(vm_net_type, subnet, &reservations, &port_forwardings, mtu)?;
             let mut proxies = Vec::with_capacity(configured.len());
 
             // Finish the entire batch before giving a proxy to any VM task
