@@ -40,6 +40,7 @@ impl Network {
         subnet: Ipv4Net,
         reservations: &[(MacAddress, Ipv4Addr)],
         port_forwardings: &[(Ipv4Addr, ExposedPort)],
+        mtu: Option<u32>,
     ) -> Result<Self> {
         // Create vmnet's network configuration
         let mut configuration = NetworkConfiguration::new(match net_type {
@@ -57,6 +58,14 @@ impl Network {
         configuration
             .set_ipv4_subnet(gateway_ip, subnet_mask)
             .context("failed to configure IPv4 subnet")?;
+
+        // Use the requested MTU instead of vmnet's default of 1500, interfaces
+        // attached to the network inherit it as their maximum packet size
+        if let Some(mtu) = mtu {
+            configuration
+                .set_mtu(mtu)
+                .with_context(|| format!("failed to set MTU to {mtu}"))?;
+        }
 
         // Publish every VM's reservation before the network starts
         for (vm_mac, vm_ip) in reservations {
