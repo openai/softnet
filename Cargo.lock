@@ -2786,6 +2786,7 @@ dependencies = [
  "serde_json",
  "serial_test",
  "smoltcp",
+ "socket2 0.6.5",
  "strum",
  "system-configuration",
  "thiserror",

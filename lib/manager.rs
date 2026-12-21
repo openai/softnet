@@ -1,7 +1,7 @@
 use crate::control::Control;
 use crate::dhcp_server::DHCP_SERVER_MAC;
 use crate::dns_server::DnsServer;
-use crate::network::{MAX_VMS, NetType, Network, SUBNET_PREFIX_LEN};
+use crate::network::{MAX_VMS, Network, NetworkOptions, SUBNET_PREFIX_LEN};
 use crate::proxy::{Command, ExposedPort, Policy, Proxy, Rule};
 use crate::subnet_finder;
 use crate::vm::VM;
@@ -10,9 +10,11 @@ use anyhow::{Context, Result, ensure};
 use futures_util::FutureExt;
 use futures_util::future::OptionFuture;
 use hickory_server::proto::rr::Name;
+use ipnet::Ipv4Net;
 use mac_address::MacAddress;
 use privdrop::PrivDrop;
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::Ipv4Addr;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::sync::Arc;
@@ -44,10 +46,19 @@ pub struct VmConfig<Fd = OwnedFd> {
     pub exposed_ports: Vec<ExposedPort>,
 }
 
+/// Network addresses available to the caller before any guest requests a lease.
+#[derive(Debug)]
+pub struct InitializedNetwork {
+    pub gateway_ip: Ipv4Addr,
+    pub subnet: Ipv4Net,
+    pub vms: Vec<InitializedVm>,
+}
+
 /// An initialized VM in the same order as its request entry.
 #[derive(Debug)]
 pub struct InitializedVm {
     pub vm_id: Uuid,
+    pub vm_ip: Ipv4Addr,
     pub vm_mac_address: MacAddress,
 }
 
@@ -74,7 +85,7 @@ pub(crate) struct Call {
 #[derive(Debug)]
 pub(crate) enum Request {
     Initialize {
-        vm_net_type: NetType,
+        options: NetworkOptions,
         vms: Vec<VmConfig>,
     },
     GetPolicy {
@@ -97,7 +108,7 @@ pub(crate) enum Request {
 /// Results of manager operations.
 #[derive(Debug)]
 pub(crate) enum Reply {
-    Initialized(Vec<InitializedVm>),
+    Initialized(InitializedNetwork),
     Policy(Policy),
     WireGuardStatus(Status),
     WireGuardCleared,
@@ -177,9 +188,9 @@ impl Manager {
 
     async fn dispatch(&mut self, Call { request, reply }: Call) -> Result<()> {
         let result = match request {
-            Request::Initialize { vm_net_type, vms } => {
-                match self.initialize(vm_net_type, vms).await {
-                    Ok(vms) => Ok(Reply::Initialized(vms)),
+            Request::Initialize { options, vms } => {
+                match self.initialize(options, vms).await {
+                    Ok(network) => Ok(Reply::Initialized(network)),
                     Err(InitializationError::InvalidParams(error)) => {
                         Err(CallError::InvalidParams(error))
                     }
@@ -238,9 +249,9 @@ impl Manager {
 
     pub async fn initialize<Fd: AsRawFd + Send + 'static>(
         &mut self,
-        vm_net_type: NetType,
+        options: NetworkOptions,
         vms: Vec<VmConfig<Fd>>,
-    ) -> Result<Vec<InitializedVm>, InitializationError> {
+    ) -> Result<InitializedNetwork, InitializationError> {
         if self.initialized {
             return Err(InitializationError::Rejected(anyhow::anyhow!(
                 "Softnet is already initialized"
@@ -273,7 +284,7 @@ impl Manager {
         }
 
         // Find an unused subnet for the gateway and VMs
-        let (_, _, subnet) = subnet_finder::find_available_subnet(SUBNET_PREFIX_LEN)
+        let (gateway_ip, _, subnet) = subnet_finder::find_available_subnet(SUBNET_PREFIX_LEN)
             .context("failed to initialize proxy")
             .map_err(InitializationError::Rejected)?;
 
@@ -297,6 +308,7 @@ impl Manager {
             let vm_id = Uuid::now_v7();
             initialized.push(InitializedVm {
                 vm_id,
+                vm_ip,
                 vm_mac_address: config.vm_mac_address,
             });
 
@@ -351,7 +363,7 @@ impl Manager {
                     config.exposed_ports.iter().map(|port| (*vm_ip, *port))
                 })
                 .collect();
-            let network = Network::new(vm_net_type, subnet, &reservations, &port_forwardings)?;
+            let network = Network::new(options, subnet, &reservations, &port_forwardings)?;
             let mut proxies = Vec::with_capacity(configured.len());
 
             // Finish the entire batch before giving a proxy to any VM task
@@ -406,7 +418,11 @@ impl Manager {
             let _ = start.send(());
         }
 
-        Ok(initialized)
+        Ok(InitializedNetwork {
+            gateway_ip,
+            subnet,
+            vms: initialized,
+        })
     }
 
     async fn finish_initialization(&mut self) -> Result<()> {

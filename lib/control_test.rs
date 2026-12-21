@@ -1,6 +1,6 @@
 use super::Control;
 use crate::control_transport::Frame;
-use crate::manager::{Call, InitializedVm, Reply, Request};
+use crate::manager::{Call, InitializedNetwork, InitializedVm, Reply, Request};
 use crate::network::{MAX_VMS, NetType};
 use crate::proxy::Policy;
 use crate::wireguard::Peer;
@@ -296,10 +296,11 @@ async fn initializes_ordered_vms_and_closes_unused_descriptors() {
     assert_eq!(first_peer.send(b"a").unwrap(), 1);
     assert_eq!(second_peer.send(b"b").unwrap(), 1);
     let call = control_calls_rx.recv().await.unwrap();
-    let Request::Initialize { vm_net_type, vms } = call.request else {
+    let Request::Initialize { options, vms } = call.request else {
         panic!("expected initialization");
     };
-    assert_eq!(vm_net_type, NetType::Nat);
+    assert_eq!(options.net_type, NetType::Nat);
+    assert!(!options.disable_dns_proxy);
     assert_eq!(vms.len(), 2);
 
     // Close sender copies after Darwin has installed the complete rights batch
@@ -325,25 +326,33 @@ async fn initializes_ordered_vms_and_closes_unused_descriptors() {
     // The response keeps VM order
     let vm_ids = [Uuid::from_u128(2), Uuid::from_u128(1)];
     call.reply
-        .send(Ok(Reply::Initialized(vec![
-            InitializedVm {
-                vm_id: vm_ids[0],
-                vm_mac_address: "02:00:00:00:00:02".parse().unwrap(),
-            },
-            InitializedVm {
-                vm_id: vm_ids[1],
-                vm_mac_address: "02:00:00:00:00:03".parse().unwrap(),
-            },
-        ])))
+        .send(Ok(Reply::Initialized(InitializedNetwork {
+            gateway_ip: "192.0.2.1".parse().unwrap(),
+            subnet: "192.0.2.0/29".parse().unwrap(),
+            vms: vec![
+                InitializedVm {
+                    vm_id: vm_ids[0],
+                    vm_ip: "192.0.2.2".parse().unwrap(),
+                    vm_mac_address: "02:00:00:00:00:02".parse().unwrap(),
+                },
+                InitializedVm {
+                    vm_id: vm_ids[1],
+                    vm_ip: "192.0.2.3".parse().unwrap(),
+                    vm_mac_address: "02:00:00:00:00:03".parse().unwrap(),
+                },
+            ],
+        })))
         .unwrap();
     assert_eq!(
         read_reply(&mut peer).await["result"],
-        json!({"vms": [
+        json!({"gatewayIp": "192.0.2.1", "subnet": "192.0.2.0/29", "vms": [
             {
+                "vmIp": "192.0.2.2",
                 "vmId": vm_ids[0].to_string(),
                 "vmMacAddress": "02:00:00:00:00:02",
             },
             {
+                "vmIp": "192.0.2.3",
                 "vmId": vm_ids[1].to_string(),
                 "vmMacAddress": "02:00:00:00:00:03",
             },
@@ -403,6 +412,10 @@ fn rejects_invalid_initialization_and_closes_every_descriptor() {
         (valid.clone(), 0),
         (valid.clone(), 2),
         (
+            json!({"disableDnsProxy": "true", "vms": [valid_vm.clone()]}),
+            1,
+        ),
+        (
             json!({"vmNetType": "bridged", "vms": [valid_vm.clone()]}),
             1,
         ),
@@ -461,7 +474,7 @@ fn rejects_invalid_initialization_and_closes_every_descriptor() {
 }
 
 #[test]
-fn accepts_maximum_batch_with_one_shared_network_type() {
+fn accepts_maximum_batch_with_shared_network_options() {
     let vms = (0..MAX_VMS)
         .map(|index| json!({"vmMacAddress": format!("02:00:00:00:00:{:02x}", index + 2)}))
         .collect::<Vec<_>>();
@@ -472,17 +485,18 @@ fn accepts_maximum_batch_with_one_shared_network_type() {
     let frame = Frame {
         line: Ok(request(
             "softnet.initialize",
-            json!({"vmNetType": "host", "vms": vms}),
+            json!({"vmNetType": "host", "disableDnsProxy": true, "vms": vms}),
         )
         .to_string()),
         fds,
     };
     let (_, request) = Control::parse(frame).unwrap();
-    let Request::Initialize { vm_net_type, vms } = request else {
+    let Request::Initialize { options, vms } = request else {
         panic!("expected initialization");
     };
 
-    assert_eq!(vm_net_type, NetType::Host);
+    assert_eq!(options.net_type, NetType::Host);
+    assert!(options.disable_dns_proxy);
     assert_eq!(vms.len(), MAX_VMS);
 }
 
