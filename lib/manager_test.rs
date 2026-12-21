@@ -8,9 +8,10 @@ use etherparse::{PacketBuilder, SlicedPacket, TransportSlice};
 use hickory_server::proto::op::{Message, Query, ResponseCode};
 use hickory_server::proto::rr::{RData, RecordType, rdata::A};
 use jsonrpsee_types::error::{CALL_EXECUTION_FAILED_CODE, INVALID_PARAMS_CODE};
+use network_interface::{NetworkInterface, NetworkInterfaceConfig};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
 use std::os::fd::AsFd;
 use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::time::Duration;
@@ -837,8 +838,39 @@ async fn native_batch_rpc_shares_dns_and_preserves_independent_policies() {
             .unwrap()
             .parse()
             .unwrap();
-        let _udp = UdpSocket::bind((gateway, DNS_PORT)).unwrap();
+        let resolver = tokio::net::UdpSocket::bind((gateway, DNS_PORT))
+            .await
+            .unwrap();
         let _tcp = TcpListener::bind((gateway, DNS_PORT)).unwrap();
+
+        // Verify the host resolver receives a guest query outside the internal zone.
+        let gateway_mac: mac_address::MacAddress = NetworkInterface::show()
+            .unwrap()
+            .into_iter()
+            .find(|iface| iface.addr.iter().any(|addr| addr.ip() == gateway))
+            .and_then(|iface| iface.mac_addr)
+            .expect("gateway interface must have a MAC address")
+            .parse()
+            .unwrap();
+        let guest_ip: Ipv4Addr = vms[0]["vmIp"].as_str().unwrap().parse().unwrap();
+        let mut query = Message::query();
+        query.add_query(Query::query(
+            "example.test.".parse().unwrap(),
+            RecordType::A,
+        ));
+        let payload = query.to_vec().unwrap();
+        let mut frame = Vec::new();
+        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 2], gateway_mac.bytes())
+            .ipv4(guest_ip.octets(), gateway.octets(), 64)
+            .udp(53000, DNS_PORT)
+            .write(&mut frame, &payload)
+            .unwrap();
+        first_peer.send(&frame).unwrap();
+
+        let mut received = [0; 512];
+        let (len, source) = resolver.recv_from(&mut received).await.unwrap();
+        assert_eq!(source.ip(), guest_ip);
+        assert_eq!(received[..len], payload);
 
         // Tart can discover both native reservations through bootptab
         let addresses = timeout(TIMEOUT, async {
