@@ -1,5 +1,4 @@
 use super::{Call, InitializationError, Manager, ProxyHandle, Reply, Request, VmConfig};
-use crate::NetType;
 use crate::control::Control;
 use crate::dhcp_server::DHCP_SERVER_MAC;
 use crate::dns_server::DNS_PORT;
@@ -11,7 +10,7 @@ use hickory_server::proto::rr::{RData, RecordType, rdata::A};
 use jsonrpsee_types::error::{CALL_EXECUTION_FAILED_CODE, INVALID_PARAMS_CODE};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, UdpSocket};
 use std::os::fd::AsFd;
 use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::time::Duration;
@@ -559,7 +558,10 @@ async fn invalid_batches_preserve_sockets_and_allow_retry() {
     ];
 
     for batch in batches {
-        let error = manager.initialize(NetType::Nat, batch).await.unwrap_err();
+        let error = manager
+            .initialize(Default::default(), batch)
+            .await
+            .unwrap_err();
         assert!(matches!(error, InitializationError::Rejected(_)));
         assert!(!manager.initialized);
         assert!(manager.proxy_tasks.is_empty());
@@ -585,7 +587,10 @@ async fn rejected_initialization_preserves_descriptor_error_context() {
     let mut manager = Manager::new("unused".into(), "unused".into(), None);
     let (socket, _peer) = UnixStream::pair().unwrap();
     let error = manager
-        .initialize(NetType::Nat, vec![vm_config(&socket, "02:00:00:00:00:02")])
+        .initialize(
+            Default::default(),
+            vec![vm_config(&socket, "02:00:00:00:00:02")],
+        )
         .await
         .unwrap_err();
     assert!(matches!(&error, InitializationError::Rejected(_)));
@@ -702,7 +707,7 @@ async fn native_vm_disconnect_ends_run() {
     // A rejected batch leaves the manager available for valid initialization
     manager
         .initialize(
-            NetType::Nat,
+            Default::default(),
             vec![
                 vm_config(&socket, "02:00:00:00:00:02"),
                 vm_config(&socket, "02:00:00:00:00:02"),
@@ -712,7 +717,10 @@ async fn native_vm_disconnect_ends_run() {
         .unwrap_err();
     timeout(
         TIMEOUT,
-        manager.initialize(NetType::Nat, vec![vm_config(&socket, "02:00:00:00:00:02")]),
+        manager.initialize(
+            Default::default(),
+            vec![vm_config(&socket, "02:00:00:00:00:02")],
+        ),
     )
     .await
     .unwrap()
@@ -743,7 +751,7 @@ async fn native_batch_exposes_ports_for_every_vm() {
     // Every VM's forwards are added to the shared network before it starts
     timeout(
         TIMEOUT,
-        manager.initialize(NetType::Nat, vec![first, second]),
+        manager.initialize(Default::default(), vec![first, second]),
     )
     .await
     .unwrap()
@@ -760,7 +768,10 @@ async fn native_control_disconnect_keeps_vms_running() {
     let (socket, peer) = UnixDatagram::pair().unwrap();
     timeout(
         TIMEOUT,
-        manager.initialize(NetType::Nat, vec![vm_config(&socket, "02:00:00:00:00:02")]),
+        manager.initialize(
+            Default::default(),
+            vec![vm_config(&socket, "02:00:00:00:00:02")],
+        ),
     )
     .await
     .unwrap()
@@ -793,6 +804,7 @@ async fn native_batch_rpc_shares_dns_and_preserves_independent_policies() {
         "method": "softnet.initialize",
         "params": {
             "vmNetType": "nat",
+            "disableDnsProxy": true,
             "vms": [
                 {"vmMacAddress": "02:00:00:00:00:02", "name": "vm1", "allow": ["@host"]},
                 {"vmMacAddress": "02:00:00:00:00:03", "name": "vm2"},
@@ -818,13 +830,15 @@ async fn native_batch_rpc_shares_dns_and_preserves_independent_policies() {
         let first = vms[0]["vmId"].as_str().unwrap().to_owned();
         let second = vms[1]["vmId"].as_str().unwrap().to_owned();
         assert_ne!(first, second);
-        assert_eq!(
-            reply["result"],
-            json!({"vms": [
-                {"vmId": first, "vmMacAddress": "02:00:00:00:00:02"},
-                {"vmId": second, "vmMacAddress": "02:00:00:00:00:03"},
-            ]})
-        );
+
+        // Bind both DNS transports at the reported gateway before sending any guest traffic.
+        let gateway: Ipv4Addr = reply["result"]["gatewayIp"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let _udp = UdpSocket::bind((gateway, DNS_PORT)).unwrap();
+        let _tcp = TcpListener::bind((gateway, DNS_PORT)).unwrap();
 
         // Tart can discover both native reservations through bootptab
         let addresses = timeout(TIMEOUT, async {
@@ -874,10 +888,21 @@ async fn native_batch_rpc_shares_dns_and_preserves_independent_policies() {
         assert_ne!(addresses[0], addresses[1]);
         assert_eq!(u32::from(addresses[0]) >> 3, u32::from(addresses[1]) >> 3);
 
-        // Resolve both VM names through each proxy's shared DNS server
+        // Match the initialization response to the published reservations.
         let subnet = ipnet::Ipv4Net::new(addresses[0], crate::network::SUBNET_PREFIX_LEN).unwrap();
-        let gateway = subnet.hosts().next().unwrap();
+        assert_eq!(
+            reply["result"],
+            json!({
+                "gatewayIp": subnet.hosts().next().unwrap(),
+                "subnet": subnet.trunc().to_string(),
+                "vms": [
+                    {"vmId": first, "vmMacAddress": "02:00:00:00:00:02", "vmIp": addresses[0]},
+                    {"vmId": second, "vmMacAddress": "02:00:00:00:00:03", "vmIp": addresses[1]},
+                ]
+            })
+        );
 
+        // Resolve both VM names through each proxy's shared DNS server
         for (socket, address, suffix) in [
             (&first_peer, addresses[0], 2),
             (&second_peer, addresses[1], 3),
@@ -1058,14 +1083,14 @@ async fn native_wireguard_rpc_routes_traffic_for_the_selected_vm() {
         "in 0.0.0.0/0".parse().unwrap(),
         "out 0.0.0.0/0".parse().unwrap(),
     ];
-    let vms = timeout(
+    let network = timeout(
         TIMEOUT,
-        manager.initialize(NetType::Nat, vec![other_vm, vm]),
+        manager.initialize(Default::default(), vec![other_vm, vm]),
     )
     .await
     .unwrap()
     .unwrap();
-    let vm_id = vms[1].vm_id;
+    let vm_id = network.vms[1].vm_id;
     control_peer.set_nonblocking(true).unwrap();
     let mut peer = BufReader::new(tokio::net::UnixStream::from_std(control_peer).unwrap());
 
@@ -1090,7 +1115,7 @@ async fn native_wireguard_rpc_routes_traffic_for_the_selected_vm() {
         let listen_port = u16::try_from(status["listenPort"].as_u64().unwrap()).unwrap();
 
         // Clearing a different VM must leave this tunnel available
-        let other_vm = json!({"vmId": vms[0].vm_id});
+        let other_vm = json!({"vmId": network.vms[0].vm_id});
         let reply = rpc(&mut peer, "softnet.wireguard.clear", other_vm).await;
         assert_eq!(reply["result"], json!({}));
 
@@ -1185,7 +1210,7 @@ async fn native_shutdown_waits_for_initialization_and_cleanup() {
     control_calls_tx
         .send(Call {
             request: Request::Initialize {
-                vm_net_type: NetType::Nat,
+                options: Default::default(),
                 vms,
             },
             reply: reply_tx,
@@ -1233,7 +1258,7 @@ async fn native_privilege_failure_cleans_up_the_entire_batch() {
         peers.push(peer);
     }
 
-    let error = timeout(TIMEOUT, manager.initialize(NetType::Nat, vms))
+    let error = timeout(TIMEOUT, manager.initialize(Default::default(), vms))
         .await
         .unwrap()
         .unwrap_err();
@@ -1369,7 +1394,10 @@ async fn native_initialize_drops_credentials_and_rejects_reinitialization() {
 
     let (socket, _peer) = UnixDatagram::pair().unwrap();
     let error = manager
-        .initialize(NetType::Nat, vec![vm_config(&socket, "02:00:00:00:00:03")])
+        .initialize(
+            Default::default(),
+            vec![vm_config(&socket, "02:00:00:00:00:03")],
+        )
         .await
         .unwrap_err();
     assert!(matches!(error, InitializationError::Rejected(_)));

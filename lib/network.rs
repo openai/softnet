@@ -15,16 +15,24 @@ pub(crate) const MAX_VMS: usize = 5;
 // Prefix length of a subnet used by one or more VMs
 pub(crate) const SUBNET_PREFIX_LEN: u8 = 29;
 
-#[derive(ValueEnum, Clone, Debug, PartialEq, Eq)]
+#[derive(Default, ValueEnum, Clone, Debug, PartialEq, Eq)]
 pub enum NetType {
     /// Shared network
     ///
     /// Uses NAT-translation to give guests access to the global network
+    #[default]
     Nat,
     /// Host network
     ///
     /// Guests will be able to talk only to the host without access to global network
     Host,
+}
+
+/// Options shared by all VMs on a vmnet network.
+#[derive(Debug, Default)]
+pub struct NetworkOptions {
+    pub net_type: NetType,
+    pub disable_dns_proxy: bool,
 }
 
 pub(crate) struct Network {
@@ -36,13 +44,13 @@ pub(crate) struct Network {
 
 impl Network {
     pub(crate) fn new(
-        net_type: NetType,
+        options: NetworkOptions,
         subnet: Ipv4Net,
         reservations: &[(MacAddress, Ipv4Addr)],
         port_forwardings: &[(Ipv4Addr, ExposedPort)],
     ) -> Result<Self> {
         // Create vmnet's network configuration
-        let mut configuration = NetworkConfiguration::new(match net_type {
+        let mut configuration = NetworkConfiguration::new(match options.net_type {
             NetType::Nat => Mode::Shared,
             NetType::Host => Mode::Host,
         })
@@ -57,6 +65,10 @@ impl Network {
         configuration
             .set_ipv4_subnet(gateway_ip, subnet_mask)
             .context("failed to configure IPv4 subnet")?;
+
+        if options.disable_dns_proxy {
+            configuration.disable_dns_proxy();
+        }
 
         // Publish every VM's reservation before the network starts
         for (vm_mac, vm_ip) in reservations {

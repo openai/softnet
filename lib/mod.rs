@@ -5,7 +5,7 @@ mod dns_server;
 pub use dns_server::parse_vm_name;
 mod host;
 mod network;
-pub use network::NetType;
+pub use network::{NetType, NetworkOptions};
 pub mod manager;
 pub mod proxy;
 mod subnet_finder;

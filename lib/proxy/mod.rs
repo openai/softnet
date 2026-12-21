@@ -358,7 +358,6 @@ fn normalize_rules(mut rules: Vec<Rule>) -> Vec<Rule> {
 
 #[cfg(test)]
 mod tests {
-    use crate::NetType;
     use crate::proxy::{Policy, Proxy};
     use crate::vm::VM;
     use mac_address::MacAddress;
@@ -584,9 +583,13 @@ mod tests {
         .unwrap();
         let (_, vm_ip, subnet) = crate::subnet_finder::find_available_subnet(29).unwrap();
         let vm_mac_address = MacAddress::from_str("02:00:00:00:00:02").unwrap();
-        let network =
-            crate::network::Network::new(NetType::Nat, subnet, &[(vm_mac_address, vm_ip)], &[])
-                .unwrap();
+        let network = crate::network::Network::new(
+            Default::default(),
+            subnet,
+            &[(vm_mac_address, vm_ip)],
+            &[],
+        )
+        .unwrap();
         let proxy = Proxy::new(
             VM::new(vm_fd.as_raw_fd()).unwrap(),
             vm_mac_address,

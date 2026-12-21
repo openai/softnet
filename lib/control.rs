@@ -1,8 +1,7 @@
-use crate::NetType;
 use crate::control_transport::{ControlTransport, Frame};
 use crate::dns_server::parse_vm_name;
 use crate::manager::{Call, CallError, Reply, Request, VmConfig};
-use crate::network::MAX_VMS;
+use crate::network::{MAX_VMS, NetType, NetworkOptions};
 use crate::proxy::Rule;
 use crate::wireguard::{Config, Peer};
 use anyhow::{Result, ensure};
@@ -32,6 +31,9 @@ struct InitializeParams {
     // Shared network mode for all VMs: "nat" by default, or "host"
     #[serde(default)]
     vm_net_type: Option<String>,
+
+    #[serde(default)]
+    disable_dns_proxy: bool,
 
     // Complete VM batch, ordered to match the attached SCM_RIGHTS descriptors
     vms: Vec<VmParams>,
@@ -138,19 +140,25 @@ impl Control {
 
                     // Translate operation results into the existing wire response
                     let result = match result {
-                        Ok(Reply::Initialized(vms)) => {
+                        Ok(Reply::Initialized(network)) => {
                             // Preserve request order in the response
-                            let vms = vms
+                            let vms = network
+                                .vms
                                 .into_iter()
                                 .map(|vm| {
                                     json!({
                                         "vmId": vm.vm_id.to_string(),
+                                        "vmIp": vm.vm_ip,
                                         "vmMacAddress": vm.vm_mac_address.to_string(),
                                     })
                                 })
                                 .collect::<Vec<_>>();
 
-                            Ok(json!({"vms": vms}))
+                            Ok(json!({
+                                "gatewayIp": network.gateway_ip,
+                                "subnet": network.subnet,
+                                "vms": vms,
+                            }))
                         }
                         Ok(Reply::Policy(policy)) => Ok(json!({
                             "allow": policy.allow.iter().map(ToString::to_string).collect::<Vec<_>>(),
@@ -361,7 +369,7 @@ fn parse_initialize(
         ));
     }
 
-    let vm_net_type = match params.vm_net_type.as_deref().unwrap_or("nat") {
+    let net_type = match params.vm_net_type.as_deref().unwrap_or("nat") {
         "nat" => NetType::Nat,
         "host" => NetType::Host,
         _ => {
@@ -414,7 +422,12 @@ fn parse_initialize(
         })
         .collect::<std::result::Result<_, ErrorObjectOwned>>()?;
 
-    Ok(Request::Initialize { vm_net_type, vms })
+    let options = NetworkOptions {
+        net_type,
+        disable_dns_proxy: params.disable_dns_proxy,
+    };
+
+    Ok(Request::Initialize { options, vms })
 }
 
 fn parse_policy(

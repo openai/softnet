@@ -3,11 +3,11 @@ use clap::Parser;
 use hickory_server::proto::rr::Name;
 use log::LevelFilter;
 use oslog::OsLogger;
-use softnet::NetType;
 use softnet::control::Control;
 use softnet::manager::{Manager, VmConfig};
 use softnet::proxy::ExposedPort;
 use softnet::proxy::Rule;
+use softnet::{NetType, NetworkOptions};
 use std::env;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::raw::c_int;
@@ -63,6 +63,13 @@ struct Args {
 
     #[clap(long, requires = "vm_fd", value_enum, help = "type of network to use for the VM", default_value_t=NetType::Nat)]
     vm_net_type: NetType,
+
+    #[clap(
+        long,
+        requires = "vm_fd",
+        help = "Disable vmnet's DNS proxy so a host resolver can serve DNS at the gateway"
+    )]
+    disable_dns_proxy: bool,
 
     #[clap(
         long,
@@ -271,7 +278,7 @@ async fn try_main() -> anyhow::Result<()> {
                 // Initialize the legacy single-VM path through the shared manager's batch operation
                 manager
                     .initialize(
-                        args.vm_net_type,
+                        NetworkOptions { net_type: args.vm_net_type, disable_dns_proxy: args.disable_dns_proxy },
                         vec![VmConfig {
                             vm_fd,
                             vm_mac_address,
@@ -414,6 +421,18 @@ mod tests {
             error
                 .to_string()
                 .contains("file descriptor must be non-negative")
+        );
+    }
+
+    #[test]
+    fn test_cli_disable_dns_proxy_is_opt_in_and_requires_a_vm() {
+        let vm = ["softnet", "--vm-fd=3", "--vm-mac-address=02:00:00:00:00:02"];
+        assert!(!Args::try_parse_from(vm).unwrap().disable_dns_proxy);
+
+        let args = Args::try_parse_from(vm.into_iter().chain(["--disable-dns-proxy"])).unwrap();
+        assert!(args.disable_dns_proxy);
+        assert!(
+            Args::try_parse_from(["softnet", "--control-fd=3", "--disable-dns-proxy"]).is_err()
         );
     }
 
