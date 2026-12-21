@@ -84,7 +84,9 @@ Attach exactly one VM socket descriptor per entry through `SCM_RIGHTS` to the fi
 
 A successful response includes the shared `gatewayIp` and `subnet` (in CIDR notation). The `vms` array lists each VM's UUID (`vmId`), `vmMacAddress` and reserved IPv4 address (`vmIp`) in request order. Initialization drops privileges before responding.
 
-To serve DNS at the gateway, set `"disableDnsProxy": true` alongside `vmNetType`. This disables vmnet's DNS proxy for the shared network. DHCP still advertises the gateway as the DNS server, and Softnet still answers queries for configured `.internal` names. Use the response to start your resolver on gateway port 53 (UDP and TCP) and prepare per-VM rules before booting the guests.
+To serve DNS at the gateway, set `"disableDnsProxy": true` alongside `vmNetType`. This disables vmnet's DNS proxy for the shared network. DHCP still advertises the gateway as the DNS server, and Softnet still answers queries for configured `.internal` names.
+
+Before booting the guests, bind your resolver to the returned gateway on UDP and TCP port 53 and load any per-VM rules. Set `SO_REUSEADDR` before binding so a host listener on the wildcard address can coexist with your gateway-specific listener.
 
 With two attached VM socket descriptors, a request and response look like this (each occupies one line; VM IDs are illustrative):
 

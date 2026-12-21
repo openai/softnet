@@ -53,5 +53,8 @@ strum = { version = "0.28", features = ["derive"] }
 uuid = { version = "1", features = ["v7"] }
 unix-ancillary = { version = "0.6.1", features = ["tokio"] }
 
+[dev-dependencies]
+socket2 = "0.6"
+
 [profile.release]
 debug = true

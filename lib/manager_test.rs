@@ -838,9 +838,14 @@ async fn native_batch_rpc_shares_dns_and_preserves_independent_policies() {
             .unwrap()
             .parse()
             .unwrap();
-        let resolver = tokio::net::UdpSocket::bind((gateway, DNS_PORT))
-            .await
+        let socket =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, None).unwrap();
+        socket.set_reuse_address(true).unwrap();
+        socket.set_nonblocking(true).unwrap();
+        socket
+            .bind(&SocketAddrV4::new(gateway, DNS_PORT).into())
             .unwrap();
+        let resolver = tokio::net::UdpSocket::from_std(socket.into()).unwrap();
         let _tcp = TcpListener::bind((gateway, DNS_PORT)).unwrap();
 
         // Verify the host resolver receives a guest query outside the internal zone.
@@ -868,7 +873,10 @@ async fn native_batch_rpc_shares_dns_and_preserves_independent_policies() {
         first_peer.send(&frame).unwrap();
 
         let mut received = [0; 512];
-        let (len, source) = resolver.recv_from(&mut received).await.unwrap();
+        let (len, source) = timeout(TIMEOUT / 2, resolver.recv_from(&mut received))
+            .await
+            .expect("gateway resolver did not receive the first guest query")
+            .unwrap();
         assert_eq!(source.ip(), guest_ip);
         assert_eq!(received[..len], payload);
 
