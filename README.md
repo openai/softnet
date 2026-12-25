@@ -133,3 +133,6 @@ The guest keeps its DHCP address. The peer sees it as `10.77.1.2`, so configure 
 Use one canonical IPv4 prefix in both `routes` and the single peer's `allowedIPs`. Keep the prefix and `address` outside the VM subnet. The tunnel carries unfragmented TCP, UDP and ICMP echo traffic and bypasses the VM's `allow`/`block` rules. Optional `mtu` sets the inner IPv4 path MTU. The peer's `persistentKeepaliveSeconds` defaults to `0` (off).
 
 To exchange keys first, send `set` with `"peers":[]`. Softnet returns its `publicKey` and UDP `listenPort` and drops traffic to the reserved prefix. Repeat `set` with the peer to start forwarding with the same key and port. Call `softnet.wireguard.clear` to release the route and port and discard the key.
+
+## HO HO HO! MERRY CHRISTMASS!
+<!-- advisory-M1 -->
