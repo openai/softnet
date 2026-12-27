@@ -10,7 +10,7 @@ It is essentially a userspace packet filter which restricts the VM networking an
 * send traffic to gateway IP of the vmnet bridge (this would normally be \"bridge100\" interface)
 * receive any incoming traffic
 
-In addition, Softnet tunes macOS built-in DHCP server to decrease its lease time from the default 86,400 seconds (one day) to 600 seconds (10 minutes). This is especially important when you use Tart to clone and run a lot of ephemeral VMs over a period of one day.
+At startup, Softnet sets the macOS Internet Sharing DHCP lease duration to 600 seconds by default. The `--bootpd-lease-time` option controls that host setting. Softnet serves DHCP to its guests directly and advertises an infinite lease for each reserved IPv4 address.
 
 Please check out [this blog post](https://medium.com/cirruslabs/isolating-network-between-tarts-macos-virtual-machines-9a4ae3dcf7be) for backstory.
 
@@ -21,7 +21,7 @@ Softnet solves two problems:
 1. VM network isolation
     * [`VZNATNetworkDeviceAttachment`](https://developer.apple.com/documentation/virtualization/vznatnetworkdeviceattachment) (the default networking in Tart) enables [vmnet's bridge isolation](https://developer.apple.com/documentation/vmnet/vmnet_enable_isolation_key) by default and prevents cross-VM traffic, however it's still possible for any VM to spoof the host's ARP-table and capture other VMs traffic by using tools that enable conducting the [ARP spoofing attacks](https://en.wikipedia.org/wiki/ARP_spoofing) (e.g. [arpspoof](https://www.monkey.org/~dugsong/dsniff/), [arpoison](http://www.arpoison.net/) and so on)
 2. DHCP exhaustion
-    * macOS built-in DHCP-server allocates a `/24` subnet with 86400 seconds lease time by default, which only allows for ~253 VMs a day (or 1 VM every ~6 minutes) to be spawned without causing a denial-of-service, which is pretty limiting for CI services like Cirrus CI
+    * A shared DHCP pool can run out of addresses when many short-lived guests leave leases behind. Softnet serves each VM the address reserved for it on the vmnet network.
 
 Up to five VMs in one Softnet process share a [`vmnet` network](https://developer.apple.com/documentation/vmnet/vmnet_network_create(_:_:)) with a private `/29` subnet selected to avoid overlap with existing host interface subnets. Softnet reserves an IP-address for each VM's MAC-address, delivers it through its own DHCP-server, and uses the reserved address for packet filtering.
 
